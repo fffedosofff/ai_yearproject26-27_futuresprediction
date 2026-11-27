@@ -12,6 +12,7 @@ dependencies = [
     "kedro-datasets[pandas-csvdataset]>=9.6,<10",
     "numpy>=1.26",
     "pandas>=2.0",
+    "pandas-market-calendars>=5.4,<6",
     "scikit-learn>=1.5,<2",
 ]
 
@@ -40,6 +41,7 @@ select = ["E4", "E7", "E9", "F", "I", "UP", "B"]
 dev = [
     "jupyter",
     "pre-commit>=4.4,<5",
+    "pyarrow",
     "pytest>=8,<10",
     "ruff>=0.17,<1",
     "seaborn>=0.13.2",
