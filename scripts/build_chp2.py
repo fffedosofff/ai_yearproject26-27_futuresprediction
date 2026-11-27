@@ -120,8 +120,14 @@ def download_batches(
     )
 
 
-def build(start: str, end: str, workers: int) -> None:
-    prices = pd.read_csv(PRICE_PATH, parse_dates=["Date", "next_session"]).set_index(
+def build(
+    start: str,
+    end: str,
+    workers: int,
+    price_path: Path = PRICE_PATH,
+    output: Path = OUTPUT,
+) -> None:
+    prices = pd.read_csv(price_path, parse_dates=["Date", "next_session"]).set_index(
         "Date"
     )
     prices = prices.loc[start:end].loc[lambda df: df["y"].notna()].copy()
@@ -138,7 +144,7 @@ def build(start: str, end: str, workers: int) -> None:
     }
 
     CACHE.mkdir(parents=True, exist_ok=True)
-    OUTPUT.mkdir(parents=True, exist_ok=True)
+    output.mkdir(parents=True, exist_ok=True)
     batches, articles = download_batches(requested, workers)
     if articles.empty:
         raise RuntimeError("GDELT не вернул ни одного подходящего заголовка")
@@ -200,9 +206,9 @@ def build(start: str, end: str, workers: int) -> None:
         FEATURES
     ].notna().all(axis=1)
 
-    batches.to_csv(OUTPUT / "gdelt_coverage.csv", index=False)
-    unique.to_parquet(OUTPUT / "gdelt_headlines.parquet", index=False)
-    per_session.to_parquet(OUTPUT / "es_news_v1.parquet", index=False)
+    batches.to_csv(output / "gdelt_coverage.csv", index=False)
+    unique.to_parquet(output / "gdelt_headlines.parquet", index=False)
+    per_session.to_parquet(output / "es_news_v1.parquet", index=False)
     manifest = {
         "version": "chp2-v1",
         "source": SOURCE,
@@ -217,7 +223,7 @@ def build(start: str, end: str, workers: int) -> None:
         "unique_headlines": len(unique),
         "batch_status_counts": batches["status"].value_counts().to_dict(),
     }
-    (OUTPUT / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(json.dumps(manifest, indent=2), flush=True)
 
 
@@ -226,5 +232,7 @@ if __name__ == "__main__":
     parser.add_argument("--start", default="2026-01-05")
     parser.add_argument("--end", default="2026-10-23")
     parser.add_argument("--workers", type=int, default=8)
+    parser.add_argument("--prices", type=Path, default=PRICE_PATH)
+    parser.add_argument("--output", type=Path, default=OUTPUT)
     options = parser.parse_args()
-    build(options.start, options.end, options.workers)
+    build(options.start, options.end, options.workers, options.prices, options.output)
