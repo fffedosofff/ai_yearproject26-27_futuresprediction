@@ -38,19 +38,25 @@ def walk_forward(
 ) -> Iterator[tuple[int, pd.DataFrame, pd.DataFrame]]:
     """Expand training by year and keep outcome dates inside each test block."""
     for year in range(first_test_year, holdout_year + 1):
-        start = pd.Timestamp(year, 1, 1)
-        end = pd.Timestamp(year + 1, 1, 1)
-        train = sample.loc[(sample.index < start) & sample["next_session"].lt(start)]
-        test = sample.loc[
-            (sample.index >= start)
-            & (sample.index < end)
-            & sample["next_session"].lt(end)
-        ]
-        if train["y"].nunique() < 2 or test["y"].nunique() < 2:
-            raise ValueError(
-                f"Both classes are required in training and test for {year}"
-            )
+        train, test = temporal_split(
+            sample, pd.Timestamp(year, 1, 1), pd.Timestamp(year + 1, 1, 1)
+        )
         yield year, train, test
+
+
+def temporal_split(
+    sample: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Keep training outcomes before the interval and test outcomes inside it."""
+    train = sample.loc[(sample.index < start) & sample["next_session"].lt(start)]
+    test = sample.loc[
+        (sample.index >= start) & (sample.index < end) & sample["next_session"].lt(end)
+    ]
+    if train["y"].nunique() < 2 or test["y"].nunique() < 2:
+        raise ValueError(
+            f"Both classes are required for the split starting {start.date()}"
+        )
+    return train, test
 
 
 def predict_fold(train: pd.DataFrame, test: pd.DataFrame) -> pd.DataFrame:
