@@ -1,53 +1,30 @@
-"""Tune checkpoint models, evaluate a fresh window, and export the serving artifact."""
+"""Walk-forward selection and fresh evaluation without filesystem dependencies."""
 
-import hashlib
-import json
-import os
-import tempfile
-from pathlib import Path
+from dataclasses import dataclass
 
-import joblib
-import mlflow
 import numpy as np
 import pandas as pd
-from mlflow import MlflowClient
+from sklearn.pipeline import Pipeline
 
 from futures_news_ta.es_baseline import (
     ES_TICK_VALUE_USD,
     LOGISTIC,
     apply_costs,
     evaluation_metrics,
-    evaluation_sample,
     predict_fold,
     temporal_split,
 )
-from futures_news_ta.es_final import (
+from futures_news_ta.models.training import (
     CANDIDATES,
     TA_CANDIDATES,
     THRESHOLDS,
     final_pipeline,
 )
-from futures_news_ta.es_news import news_evaluation_sample
 
-ROOT = Path(__file__).resolve().parents[1]
-BASE_PRICES = ROOT / "data/02_intermediate/es_daily_target.csv"
-FRESH_PRICES = ROOT / "data/02_intermediate/es_daily_extended.csv"
-BASE_NEWS = ROOT / "data/05_model_input/chp2/es_news_v1.parquet"
-FRESH_NEWS = ROOT / "data/05_model_input/chp3_fresh/es_news_v1.parquet"
-REPORT = ROOT / "data/08_reporting/chp3_final"
-TRACKING = ROOT / "data/08_reporting/chp3_baseline/tracking.sqlite"
-ARTIFACT = ROOT / "data/06_models/es_model.joblib"
 VALIDATION_START = pd.Timestamp("2026-04-01")
 FRESH_START = pd.Timestamp("2026-10-27")
 FRESH_END = pd.Timestamp("2026-11-28")
 ROUND_TRIP_USD = 5.0 + 2 * ES_TICK_VALUE_USD
-
-
-def load_sample(prices_path: Path, news_path: Path) -> pd.DataFrame:
-    prices = pd.read_csv(prices_path, parse_dates=["Date", "next_session"]).set_index(
-        "Date"
-    )
-    return news_evaluation_sample(evaluation_sample(prices), pd.read_parquet(news_path))
 
 
 def predictions_for(
@@ -145,8 +122,14 @@ def importance(model, candidate: str) -> pd.DataFrame:
     return frame.loc[frame["weight"].abs().sort_values(ascending=False).index].head(15)
 
 
-def main() -> None:
-    development = load_sample(BASE_PRICES, BASE_NEWS)
+@dataclass
+class Evaluation:
+    model: Pipeline
+    metadata: dict
+    tables: dict[str, pd.DataFrame]
+
+
+def evaluate(development: pd.DataFrame, fresh: pd.DataFrame) -> Evaluation:
     if (
         development.index.max() >= FRESH_START
         or development["next_session"].ge(FRESH_START).any()
@@ -161,7 +144,6 @@ def main() -> None:
         flush=True,
     )
 
-    fresh = load_sample(FRESH_PRICES, FRESH_NEWS)
     fresh = fresh.loc[
         (fresh.index >= FRESH_START)
         & (fresh.index < FRESH_END)
@@ -207,9 +189,6 @@ def main() -> None:
     serving_candidate = challenger if improved else ta_control
     settings = selected.loc[serving_candidate]
 
-    REPORT.mkdir(parents=True, exist_ok=True)
-    TRACKING.parent.mkdir(parents=True, exist_ok=True)
-    ARTIFACT.parent.mkdir(parents=True, exist_ok=True)
     tables = {
         "tuning.csv": tuning,
         "validation_scores.csv": validation_scores,
@@ -218,8 +197,6 @@ def main() -> None:
         "fresh_predictions.csv": fresh_predictions,
         "feature_importance.csv": pd.concat(importances, ignore_index=True),
     }
-    for filename, table in tables.items():
-        table.to_csv(REPORT / filename, index=False)
     metadata = {
         "development_sessions": len(development),
         "last_training_label": str(development["next_session"].max().date()),
@@ -234,53 +211,5 @@ def main() -> None:
         "requires_headlines": CANDIDATES[serving_candidate][0] != "ta",
         "round_trip_usd": ROUND_TRIP_USD,
         "selection": "validation balanced accuracy, then net bps; fresh gate beats TA on both",
-        "input_hashes": {
-            str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest()
-            for path in (BASE_PRICES, BASE_NEWS, FRESH_PRICES, FRESH_NEWS)
-        },
     }
-    os.environ.setdefault("MLFLOW_DISABLE_TELEMETRY", "true")
-    uri = f"sqlite:///{TRACKING}"
-    mlflow.set_tracking_uri(uri)
-    client = MlflowClient()
-    experiment = client.get_experiment_by_name("chp3-es-final")
-    experiment_id = (
-        experiment.experiment_id
-        if experiment is not None
-        else client.create_experiment(
-            "chp3-es-final", artifact_location=(REPORT / "mlflow_artifacts").as_uri()
-        )
-    )
-    with mlflow.start_run(
-        experiment_id=experiment_id, run_name="chp3-word2vec-forest"
-    ) as run:
-        metadata["run_id"] = run.info.run_id
-        (REPORT / "experiment.json").write_text(json.dumps(metadata, indent=2) + "\n")
-        with tempfile.TemporaryDirectory(dir=ARTIFACT.parent) as scratch:
-            temporary_artifact = Path(scratch) / ARTIFACT.name
-            joblib.dump(
-                {
-                    "metadata": {**metadata, "candidate": serving_candidate},
-                    "model": fits[serving_candidate],
-                },
-                temporary_artifact,
-            )
-            temporary_artifact.replace(ARTIFACT)
-        mlflow.log_params({key: str(value) for key, value in metadata.items()})
-        for candidate, metrics in fresh_metrics.iterrows():
-            mlflow.log_metrics(
-                {
-                    f"fresh.{candidate}.{name}": float(value)
-                    for name, value in metrics.items()
-                    if pd.notna(value)
-                }
-            )
-        for filename in (*tables, "experiment.json"):
-            mlflow.log_artifact(str(REPORT / filename))
-        mlflow.log_artifact(str(ARTIFACT))
-    print(fresh_metrics.round(4).to_string(), flush=True)
-    print(json.dumps(metadata, indent=2), flush=True)
-
-
-if __name__ == "__main__":
-    main()
+    return Evaluation(fits[serving_candidate], metadata, tables)

@@ -21,3 +21,6 @@ __pycache__/
 .viz/
 *.log
 mlruns/
+
+# Local one-off commands and legacy launchers
+/scripts/

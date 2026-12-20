@@ -8,7 +8,7 @@ import yfinance as yf
 
 from futures_news_ta.es import es_quarters, es_sessions, prepare_es_daily
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path.cwd()
 BASE = ROOT / "data/02_intermediate/es_daily_target.csv"
 OUTPUT = ROOT / "data/02_intermediate/es_daily_extended.csv"
 BAR_COLUMNS = ["Adj Close", "Close", "High", "Low", "Open", "Volume"]

@@ -3,8 +3,9 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
-from futures_news_ta.api import create_app
 from futures_news_ta.es_final import Word2VecDocuments, final_pipeline
+from futures_news_ta.models.service import ForecastService, ModelInfo
+from futures_news_ta.server.app import create_app
 
 FEATURES = {"ret": 0.01, "close_over_sma_5": 0.02, "volatility_5": 0.01}
 
@@ -72,3 +73,38 @@ def test_word2vec_uses_training_vocabulary_and_handles_unseen_terms() -> None:
 
     assert features.transform(pd.Series(["unseen term"]))[0].tolist() == [0.0] * 16
     assert features.transform(pd.Series(["fed holds"])).any()
+
+
+def test_injected_predictor_uses_model_threshold_and_loads_once(tmp_path, monkeypatch):
+    path = tmp_path / "custom.model"
+    loaded = []
+
+    class CustomPredictor:
+        def probability_up(self, features):
+            assert features == {**FEATURES, "headlines": "fed holds\nfed cuts"}
+            return 0.6
+
+    def load(model_path):
+        loaded.append(model_path)
+        return ForecastService(
+            CustomPredictor(),
+            ModelInfo(
+                candidate="custom",
+                run_id="custom-run",
+                last_training_label="2026-10-26",
+                threshold=0.7,
+                requires_headlines=True,
+            ),
+        )
+
+    app = create_app(loader=load)
+    monkeypatch.setenv("ES_MODEL_PATH", str(path))
+    with TestClient(app) as client:
+        assert client.get("/health").json()["model"]["candidate"] == "custom"
+        for _ in range(2):
+            result = client.post(
+                "/predict", json={**FEATURES, "headlines": [" fed holds ", "fed cuts"]}
+            )
+            assert result.json()["direction"] == "down_or_flat"
+            assert result.json()["probability_up"] == 0.6
+    assert loaded == [path]

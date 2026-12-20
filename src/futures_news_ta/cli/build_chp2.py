@@ -4,9 +4,11 @@ import argparse
 import html
 import json
 import re
+import subprocess
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from io import BytesIO
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
@@ -15,7 +17,7 @@ import pandas as pd
 import pandas_market_calendars as mcal
 import requests
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path.cwd()
 PRICE_PATH = ROOT / "data/02_intermediate/es_daily_target.csv"
 CACHE = ROOT / "data/01_raw/gdelt_chp2"
 OUTPUT = ROOT / "data/05_model_input/chp2"
@@ -54,7 +56,7 @@ def read_gkg_archive(payload: bytes) -> tuple[int, list[dict]]:
     return total_web, articles
 
 
-def fetch_batch(batch: pd.Timestamp) -> dict:
+def fetch_batch(batch: pd.Timestamp, *, windows_curl: bool = False) -> dict:
     stamp = batch.strftime("%Y%m%d%H%M%S")
     path = CACHE / f"{stamp}.json"
     if path.exists():
@@ -69,11 +71,24 @@ def fetch_batch(batch: pd.Timestamp) -> dict:
     }
     for attempt in range(3):
         try:
-            response = requests.get(url, timeout=(8, 40))
-            if response.status_code == 404:
-                return {**base, "status": "missing"}
-            response.raise_for_status()
-            count, articles = read_gkg_archive(response.content)
+            if windows_curl:
+                response = subprocess.run(
+                    ["curl.exe", "-sSL", "--max-time", "65", "-w", "%{http_code}", url],
+                    stdout=subprocess.PIPE,
+                    check=True,
+                )
+                payload, status = response.stdout[:-3], response.stdout[-3:]
+                if status == b"404":
+                    return {**base, "status": "missing"}
+                if status != b"200":
+                    raise requests.HTTPError(f"GDELT returned {status!r}")
+            else:
+                result_http = requests.get(url, timeout=(8, 40))
+                if result_http.status_code == 404:
+                    return {**base, "status": "missing"}
+                result_http.raise_for_status()
+                payload = result_http.content
+            count, articles = read_gkg_archive(payload)
             if count == 0:
                 return {**base, "status": "empty_source"}
             result = {
@@ -86,19 +101,29 @@ def fetch_batch(batch: pd.Timestamp) -> dict:
                 json.dump(result, tmp, ensure_ascii=False)
             Path(tmp.name).replace(path)
             return result
-        except (requests.RequestException, BadZipFile, IndexError):
+        except (
+            subprocess.CalledProcessError,
+            requests.RequestException,
+            BadZipFile,
+            IndexError,
+        ):
             if attempt < 2:
                 time.sleep(1 + 2 * attempt)
     return {**base, "status": "failed"}
 
 
 def download_batches(
-    requested: dict, workers: int
+    requested: dict, workers: int, *, windows_curl: bool = False
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     batches, articles = [], []
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for i, (batch, result) in enumerate(
-            zip(requested, pool.map(fetch_batch, requested), strict=True), 1
+            zip(
+                requested,
+                pool.map(partial(fetch_batch, windows_curl=windows_curl), requested),
+                strict=True,
+            ),
+            1,
         ):
             session = requested[batch]
             batches.append(
@@ -126,6 +151,8 @@ def build(
     workers: int,
     price_path: Path = PRICE_PATH,
     output: Path = OUTPUT,
+    *,
+    windows_curl: bool = False,
 ) -> None:
     prices = pd.read_csv(price_path, parse_dates=["Date", "next_session"]).set_index(
         "Date"
@@ -145,7 +172,7 @@ def build(
 
     CACHE.mkdir(parents=True, exist_ok=True)
     output.mkdir(parents=True, exist_ok=True)
-    batches, articles = download_batches(requested, workers)
+    batches, articles = download_batches(requested, workers, windows_curl=windows_curl)
     if articles.empty:
         raise RuntimeError("GDELT не вернул ни одного подходящего заголовка")
     batches["batch_at"] = pd.to_datetime(batches["batch_at"], utc=True)
