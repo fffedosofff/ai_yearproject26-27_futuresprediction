@@ -1,0 +1,10 @@
+**
+!Dockerfile
+!pyproject.toml
+!uv.lock
+!README.md
+!src
+!src/**
+!data
+!data/06_models
+!data/06_models/es_model.joblib
