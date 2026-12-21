@@ -4,6 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
+from futures_news_ta.es_baseline import TA_FEATURES
 from futures_news_ta.models.service import ForecastService, MissingHeadlines
 
 from .schemas import HealthResponse, PredictionRequest, PredictionResponse
@@ -30,7 +31,7 @@ def health(response: Response, service: Service) -> HealthResponse:
 def predict(payload: PredictionRequest, service: Service) -> PredictionResponse:
     if service is None:
         raise HTTPException(status_code=503, detail="ES model artifact unavailable")
-    features = payload.model_dump(exclude={"instrument", "headlines"})
+    features = {name: getattr(payload, name) for name in TA_FEATURES}
     try:
         forecast = service.predict(features, payload.headlines)
     except MissingHeadlines as exc:

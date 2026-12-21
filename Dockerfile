@@ -12,7 +12,11 @@ RUN --mount=type=cache,id=es-uv-cache,target=/root/.cache/uv uv sync --locked --
 COPY README.md ./
 COPY src ./src
 RUN --mount=type=cache,id=es-uv-cache,target=/root/.cache/uv uv sync --locked --no-dev
-COPY data/06_models/es_model.joblib /opt/es/es_model.joblib
+# Keep a pre-trained model when available, or mount it at runtime.
+RUN --mount=type=bind,target=/context \
+    if [ -f /context/data/06_models/es_model.joblib ]; then \
+        install -D -m 0644 /context/data/06_models/es_model.joblib "$ES_MODEL_PATH"; \
+    fi
 
 USER 10001
 EXPOSE 8000
