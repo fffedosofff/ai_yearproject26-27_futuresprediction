@@ -13,7 +13,12 @@ repos:
         files: ^(src|tests)/.*\.py$
       - id: pytest
         name: pytest
-        entry: uv run --no-sync python -m pytest -q tests
+        # pre-commit hides unstaged edits but leaves untracked tests on disk.
+        entry: >-
+          uv run --no-sync python -c
+          "import os, subprocess, pytest;
+          paths = subprocess.check_output(['git', 'ls-files', '-z', '--', 'tests/test_*.py', 'tests/*/test_*.py', 'tests/*_test.py']);
+          raise SystemExit(pytest.main(['-q', *os.fsdecode(paths).split(chr(0))[:-1]]))"
         language: unsupported
         files: ^(src/.*\.py|tests/.*\.py|pyproject\.toml)$
         pass_filenames: false

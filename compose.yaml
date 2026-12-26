@@ -1,0 +1,33 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: forecasts
+      POSTGRES_USER: forecasts
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - forecasts:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U forecasts -d forecasts"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  api:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://forecasts@db/forecasts
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
+      ES_PRICES_PATH: /inputs/02_intermediate/es_daily_extended.csv
+      ES_MODEL_PATH: /inputs/06_models/es_model.joblib
+    volumes:
+      - ./data/02_intermediate:/inputs/02_intermediate:ro
+      - ./data/06_models:/inputs/06_models:ro
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+volumes:
+  forecasts:

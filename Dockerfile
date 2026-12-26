@@ -6,10 +6,12 @@ ENV PATH="/app/.venv/bin:$PATH" \
     UV_LINK_MODE=copy \
     ES_MODEL_PATH=/opt/es/es_model.joblib
 WORKDIR /app
+RUN install -d -o 10001 /app/state
+ENV DATABASE_URL=sqlite:////app/state/es_service.sqlite
 
 COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,id=es-uv-cache,target=/root/.cache/uv uv sync --locked --no-dev --no-install-project
-COPY README.md ./
+COPY README.md alembic.ini ./
 COPY src ./src
 RUN --mount=type=cache,id=es-uv-cache,target=/root/.cache/uv uv sync --locked --no-dev
 # Keep a pre-trained model when available, or mount it at runtime.
