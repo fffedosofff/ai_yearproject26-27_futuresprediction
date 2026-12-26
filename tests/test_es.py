@@ -36,7 +36,9 @@ def test_es_daily_does_not_bridge_soq_roll_or_missing_bar() -> None:
     assert pd.isna(data.loc[roll, "ret"])
     assert data.loc[roll, "y"] == 1
     assert data.loc["2026-09-25", "close_over_sma_5"] == pytest.approx(
-        close.loc["2026-09-25"] / close.loc[roll:"2026-09-25"].mean() - 1
+        close.loc["2026-09-25"]
+        / close.iloc[close.index.slice_indexer(roll, "2026-09-25")].mean()
+        - 1
     )
     assert data.loc["2026-09-25", "next_session"] == missing
     assert pd.isna(data.loc["2026-09-25", "y"])

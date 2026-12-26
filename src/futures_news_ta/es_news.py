@@ -47,7 +47,9 @@ def predict_news_fold(
         ]
         for with_ta, family in ((False, "news"), (True, "ta_news")):
             vectorizer = vectorizer_class(lowercase=True, min_df=MIN_DOCUMENTS)
-            transformers = [("news", vectorizer, "headlines")]
+            transformers: list[tuple[str, object, str | list[str]]] = [
+                ("news", vectorizer, "headlines")
+            ]
             if with_ta:
                 transformers.append(("ta", StandardScaler(), TA_FEATURES))
             features = ColumnTransformer(transformers, sparse_threshold=1.0)

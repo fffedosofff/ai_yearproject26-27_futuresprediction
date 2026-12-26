@@ -3,6 +3,7 @@
 import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 
 import joblib
@@ -24,6 +25,10 @@ class SklearnPredictor:
 def load_service(path: Path) -> ForecastService | None:
     if not path.is_file():
         return None
+    return read_bundle(path)
+
+
+def read_bundle(path: Path | BytesIO) -> ForecastService:
     bundle = joblib.load(path)
     return ForecastService(
         predictor=SklearnPredictor(bundle["model"]),

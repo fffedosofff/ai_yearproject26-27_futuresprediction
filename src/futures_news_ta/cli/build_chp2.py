@@ -115,7 +115,8 @@ def fetch_batch(batch: pd.Timestamp, *, windows_curl: bool = False) -> dict:
 def download_batches(
     requested: dict, workers: int, *, windows_curl: bool = False
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    batches, articles = [], []
+    batches: list[dict[str, object]] = []
+    articles: list[dict[str, object]] = []
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for i, (batch, result) in enumerate(
             zip(
@@ -157,7 +158,11 @@ def build(
     prices = pd.read_csv(price_path, parse_dates=["Date", "next_session"]).set_index(
         "Date"
     )
-    prices = prices.loc[start:end].loc[lambda df: df["y"].notna()].copy()
+    prices = (
+        prices.iloc[prices.index.slice_indexer(start, end)]
+        .loc[lambda df: df["y"].notna()]
+        .copy()
+    )
     schedule = mcal.get_calendar("CME_Equity").schedule(start, end)
     prices["close_utc"] = schedule["market_close"].reindex(prices.index)
     if prices.empty or prices["close_utc"].isna().any():
