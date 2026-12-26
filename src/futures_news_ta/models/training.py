@@ -78,7 +78,7 @@ class Word2VecDocuments(TransformerMixin, BaseEstimator):
 def final_pipeline(candidate: str, parameter: float) -> Pipeline:
     """Use a common feature and estimator specification in evaluation and serving."""
     inputs, estimator, _ = CANDIDATES[candidate]
-    features = []
+    features: list[tuple[str, object, str | list[str]]] = []
     if inputs.startswith("ta"):
         features.append(("ta", StandardScaler(), TA_FEATURES))
     if inputs.endswith("tfidf"):

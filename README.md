@@ -102,11 +102,104 @@ uv run jupyter nbconvert --execute --to notebook notebooks/ML.ipynb --output-dir
 
 ### FastAPI
 
+#### Запуск ЧП4 и PRO через Docker Compose
+
+Сервис прогнозирования, история, статистика и эксперименты используют одну базу данных. Прогнозы доступны без токена; обучение и операции с историей требуют JWT администратора. Для проверки локальной интеграции предусмотрены тесты `tests/test_es_api.py` и `tests/test_service.py`, включая повторный запуск с сохранением результатов в SQLite.
+
+Команды выполняются в Bash из корня проекта. Скопируйте [.env.example](.env.example) в `.env` и заполните три секрета или создайте новый файл следующей командой. Режим `x` защищает существующий файл от перезаписи.
+
+```bash
+python3 - <<'PY'
+import os
+import secrets
+
+with open(".env", "x") as settings:
+    os.chmod(".env", 0o600)
+    for name in ("ADMIN_PASSWORD", "JWT_SECRET", "POSTGRES_PASSWORD"):
+        print(name + "=" + secrets.token_hex(32), file=settings)
+PY
+```
+
+`JWT_SECRET` должен содержать минимум 32 байта. Для выбора порта задайте `API_PORT` (по умолчанию 8000). Пароль PostgreSQL применяется при создании тома. Файл `.env` исключён из Git и контекста Docker.
+
+Для прогноза основной моделью подготовьте `data/06_models/es_model.joblib`. Для обучения через API нужен `data/02_intermediate/es_daily_extended.csv`. В чистом клоне выполните [сборку данных](#повторная-сборка-в-wsl) и финальный эксперимент выше. Compose подключает обе папки только для чтения. После первой подготовки модели перезапустите API.
+
+```bash
+docker compose up --build -d
+docker compose ps
+curl -fsS http://127.0.0.1:8000/info
+curl -fsS http://127.0.0.1:8000/health
+```
+
+Откройте [Swagger UI](http://127.0.0.1:8000/docs). Для закрытых запросов выполните `POST /token` с именем `admin` и паролем из `ADMIN_PASSWORD`. Вставьте поле `access_token` в **Authorize** без префикса Bearer. JWT действует 30 минут. Подпись HS256 проверяется с фиксированным алгоритмом, обязательны поля sub, iat и exp.
+
+| Маршрут | Доступ | Результат |
+|---|---|---|
+| GET /info | Общий | Назначение, активная модель и исследование |
+| GET /health | Общий | 200 при доступной БД и основной модели, иначе 503 |
+| POST /forward, POST /predict | Общий | Прогноз основной модели или модели из `?experiment_id=…` |
+| POST /token | Пароль | JWT для администратора |
+| GET /history | JWT admin | История от новых записей к старым, параметры limit и offset |
+| DELETE /history | JWT admin | Удаляет все записи прогнозов, возвращает число удалённых строк. Эксперименты сохраняются |
+| GET /stats | Общий | Число успешных прогнозов, направления, среднее время, p50, p95 и p99 в мс |
+| POST /experiments | JWT admin | Синхронно обучает модель и возвращает 201 с идентификатором |
+| GET /experiments | Общий | Завершённые запуски API с параметрами, статусом и SHA-256 входного CSV |
+| GET /experiments/{id}/metrics | Общий | Метрики на отложенной выборке |
+| GET /models/compare | Общий | Ранжирование по metric, фильтр dataset_version |
+
+Проверка из терминала с Python 3 и curl. Введите значение `ADMIN_PASSWORD` из локального файла. Пример запускает один эксперимент, затем обращается именно к сохранённой модели.
+
+```bash
+API=http://127.0.0.1:8000
+FEATURES='{"ret":0.003,"close_over_sma_5":0.007,"volatility_5":0.009}'
+curl -fsS "$API/forward" -H 'Content-Type: application/json' -d "$FEATURES"
+
+TOKEN=$(python3 -c 'import json,getpass; print(json.dumps({"username":"admin","password":getpass.getpass()}))' |
+  curl -fsS "$API/token" -H 'Content-Type: application/json' --data-binary @- |
+  python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
+
+EXP_ID=$(curl -fsS "$API/experiments" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"candidate":"ta_logistic","parameter":1,"threshold":0.5}' |
+  python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+
+curl -fsS "$API/experiments/$EXP_ID/metrics"
+curl -fsS "$API/forward?experiment_id=$EXP_ID" -H 'Content-Type: application/json' -d "$FEATURES"
+curl -fsS "$API/models/compare?metric=balanced_accuracy"
+curl -fsS "$API/history?limit=5" -H "Authorization: Bearer $TOKEN"
+curl -fsS "$API/stats"
+```
+
+Для `ta_logistic` параметр C принимает 0.1, 1 или 10. Для `ta_forest` глубина равна 2 или 4. Порог от 0 до 1 по умолчанию равен 0.5. Эксперимент использует технические признаки с 5 января 2026 года, обучающие исходы строго раньше 27 октября, тестовые сигналы и исходы до 28 ноября. Для сравнения на одинаковых датах укажите одну версию данных. Пример для леса из итогового сравнения — `{"candidate":"ta_forest","parameter":2,"threshold":0.45}`. Через API сохраняются собственные запуски, а все шесть вариантов с новостями и без них доступны в офлайн-подборе через CLI и MLflow.
+
+Код 400 означает неподходящий параметр алгоритма или непригодные данные, 401 — ошибку входа или токена, 403 — отсутствие прав, 404 — неизвестный эксперимент, 422 — ошибку схемы либо отсутствие обязательных заголовков. Без входного CSV обучение возвращает 503. Время в статистике измеряется от входа в обработчик до формирования результата, до записи в БД. Пустая история даёт нулевой счётчик и null для времени.
+
+#### База данных и миграции
+
+Сервис применяет Alembic при запуске. PostgreSQL хранит историю и эксперименты в именованном томе `forecasts`. Команда `docker compose down` останавливает сервисы с сохранением тома. В контейнере можно проверить ревизию и соответствие схемы ORM.
+
+```bash
+docker compose exec api alembic current
+docker compose exec api alembic check
+```
+
+Для локальной разработки используется `sqlite:///./es_service.sqlite`, переопределение через `DATABASE_URL`. Для новой миграции после изменения ORM выполните `uv run alembic revision --autogenerate -m "описание"`, проверьте операции upgrade и downgrade и примените `uv run alembic upgrade head`. Проверки проекта:
+
+```bash
+uv sync --locked
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy .
+uv run pytest -q
+```
+
+#### Запуск без Compose
+
 Точка входа сервера — `futures_news_ta.server.app:app`. Переменная `ES_MODEL_PATH` задаёт путь к модели при запуске каждого процесса. Прежняя команда с `futures_news_ta.api:app` также работает. Запускайте команды `python -m futures_news_ta.cli.…` из корня проекта. Папка `scripts/` предназначена для локальных вспомогательных файлов и исключена из Git.
 
 
 ```bash
-uv run uvicorn futures_news_ta.server.app:app --host 127.0.0.1 --port 8000
+uv run --env-file .env uvicorn futures_news_ta.server.app:app --host 127.0.0.1 --port 8000
 ```
 
 Проверка из другого терминала:
@@ -120,7 +213,7 @@ curl -fsS http://127.0.0.1:8000/predict \
 
 `GET /health` сообщает, загружена ли модель. `POST /predict` принимает признаки сессии в долях единицы и возвращает направление, скор роста на одну сессию и версию модели. Если выбранная модель требует новости, запрос дополнительно содержит массив `headlines`. Документация API открывается по адресу `http://127.0.0.1:8000/docs`.
 
-Образ собирается и в чистом клоне. Если перед сборкой уже создан `data/06_models/es_model.joblib`, Docker включает его в образ. Для запуска с этой версией выполните из корня проекта в Bash:
+В отдельном контейнере используется SQLite. Для закрытых маршрутов передайте JWT_SECRET и ADMIN_PASSWORD через переменные окружения контейнера. Образ собирается и в чистом клоне. Если перед сборкой уже создан `data/06_models/es_model.joblib`, Docker включает его в образ. Для запуска с этой версией выполните из корня проекта в Bash:
 
 ```bash
 docker build -t es-forecast .
@@ -225,6 +318,7 @@ gantt
 ├── data/                      # исходные и рассчитанные данные
 ├── notebooks/                 # исследовательские ноутбуки
 ├── src/futures_news_ta/
+│   ├── db/                    # SQLAlchemy, история и миграции Alembic
 │   ├── server/                # FastAPI, маршруты, схемы и настройки
 │   ├── models/                # обучение, оценка и прогноз
 │   ├── cli/                   # команды сборки, экспериментов и проверки API

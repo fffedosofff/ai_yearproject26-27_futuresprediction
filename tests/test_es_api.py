@@ -1,3 +1,5 @@
+from datetime import date
+
 import joblib
 import pandas as pd
 import pytest
@@ -8,6 +10,11 @@ from futures_news_ta.models.service import ForecastService, ModelInfo
 from futures_news_ta.server.app import create_app
 
 FEATURES = {"ret": 0.01, "close_over_sma_5": 0.02, "volatility_5": 0.01}
+
+
+@pytest.fixture(autouse=True)
+def isolated_database(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "sqlite://")
 
 
 def write_artifact(path, candidate: str, needs_text: bool):
@@ -91,7 +98,7 @@ def test_injected_predictor_uses_model_threshold_and_loads_once(tmp_path, monkey
             ModelInfo(
                 candidate="custom",
                 run_id="custom-run",
-                last_training_label="2026-10-26",
+                last_training_label=date(2026, 10, 26),
                 threshold=0.7,
                 requires_headlines=True,
             ),

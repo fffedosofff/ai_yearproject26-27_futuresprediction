@@ -24,3 +24,9 @@ mlruns/
 
 # Local one-off commands and legacy launchers
 /scripts/
+
+.env
+.env.*
+!.env.example
+es_service.sqlite*
+.mypy_cache/
